@@ -190,7 +190,7 @@ void opcontrol() {
 	// Motor secundario de la cascade (si se usa un sistema con dos motores)
 
 	// Motor de la garra
-	pros::Motor Garra({5});                                   // Motor en el puerto 5
+	pros::Motor Garra({-5});                                   // Motor en el puerto 5
 	Garra.set_gearing(pros::E_MOTOR_GEAR_GREEN);              // Cartucho verde
 	Garra.set_encoder_units(pros::E_MOTOR_ENCODER_COUNTS);    // Posición en counts
 	Garra.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);           // Mantiene la posición al parar
@@ -216,14 +216,14 @@ void opcontrol() {
 	while (true) { // Se repite para siempre mientras el robot esté en modo manual
 
 		// ----- CONTROL DE LA GARRA -----
-		// Botón R1 del partner: abre/cierra la garra (toggle)
+		// Botón R1 del master: abre/cierra la garra (toggle)
 		// get_digital_new_press solo da true en el instante en que se presiona (no mientras se mantiene)
-		if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
+		if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
 			GARRA = !GARRA; // Cambia el estado (abierta <-> cerrada)
 			if (GARRA) {
-				Garra.move_absolute(127, 100); // Cierra la garra (va a la posición 127 a velocidad 100)
+				Garra.move_absolute(100, 150); // Cierra la garra (va a la posición 127 a velocidad 100)
 			} else {
-				Garra.move_absolute(0, 100);   // Abre la garra (vuelve a la posición 0)
+				Garra.move_absolute(0, 150);   // Abre la garra (vuelve a la posición 0)
 			}
 		}
 
