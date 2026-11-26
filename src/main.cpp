@@ -305,10 +305,19 @@ void opcontrol() {
 		dir_actual  = rampa(dir_actual,  dir_objetivo,  RAMP_ACELERAR,      RAMP_FRENAR);
 		turn_actual = rampa(turn_actual, turn_objetivo, RAMP_GIRO_ACELERAR, RAMP_GIRO_FRENAR);
 
-		int izq = limitar127((int)roundf(dir_actual - turn_actual));
-		int der = limitar127((int)roundf(dir_actual + turn_actual));
-		drive_izq.move(izq);
-		drive_der.move(der);
+		//Mezcla arcade (stick a la derecha = gira a la derecha)
+		float izq_f = dir_actual + turn_actual;
+		float der_f = dir_actual - turn_actual;
+
+		//Si alguno pasa de 127, reduce los dos igual para no perder la curva
+		float maximo = fmaxf(fabsf(izq_f), fabsf(der_f));
+		if (maximo > 127.0f) {
+			izq_f *= 127.0f / maximo;
+			der_f *= 127.0f / maximo;
+		}
+
+		drive_izq.move(limitar127((int)roundf(izq_f)));
+		drive_der.move(limitar127((int)roundf(der_f)));
 
 		//Control: H = altura, N = nivel, T = temperatura (cada 60 ms)
 		if (++ciclo_ctrl >= 3) {
