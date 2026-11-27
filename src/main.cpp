@@ -22,22 +22,22 @@ const int DIR_C1 = -1;
 const int DIR_C2 =  1;
 
 //Velocidades del brazo (RPM, rojo máx. 100)
-const int LIFT_VEL_SUBIR = 60;
-const int LIFT_VEL_BAJAR = 40;
+const int LIFT_VEL_SUBIR = 75;
+const int LIFT_VEL_BAJAR = 60;
 
 //Alturas de cada nivel (counts del motor)
 //Nivel:                       0    1    2    3    4
-const int alturas_cascade[] = {0, 500, 1000, 1500, 2000};
-const int NIVEL_MAX = 4;
+const int alturas_cascade[] = {0, 1310, 2010, 2700};
+const int NIVEL_MAX = 3;
 const int NUM_NIVELES = NIVEL_MAX + 1;
 
 //Drive más lento con el brazo alto
-const double ALTURA_LENTO = 1500;	//counts
-const float  FACTOR_LENTO = 0.5f;	//50 %
+const double ALTURA_LENTO = 1600;	//counts
+const float  FACTOR_LENTO = 0.6f;	//60 %
 
 //Garra
-const int GARRA_LIMITE_MA = 1200;	//límite de corriente (mA)
-const int GARRA_CERRAR    = 60;		//potencia para cerrar (si abre, poner -60)
+const int GARRA_LIMITE_MA = 1900;	//límite de corriente (mA)
+const int GARRA_CERRAR    = 90;		//potencia para cerrar (si abre, poner -60)
 
 //Funciones del brazo
 
@@ -245,6 +245,7 @@ float rampa(float actual, float objetivo, float paso_acelerar, float paso_frenar
 //A = sube nivel | B = baja nivel | L1 = hasta abajo | R1 = garra
 void opcontrol() {
 	pros::Controller master(pros::E_CONTROLLER_MASTER);
+	pros::Controller partner(pros::E_CONTROLLER_PARTNER);
 
 	bool GARRA = garra.get_position() > 60;	//estado real de la garra
 	float dir_actual  = 0;
@@ -258,13 +259,13 @@ void opcontrol() {
 
 	while (true) {
 		//Garra (R1)
-		if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
+		if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
 			GARRA = !GARRA;
 			garra_set(GARRA);
 		}
 
 		//A: sube un nivel
-		if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) {
+		if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) {
 			if (Cascade_value < NIVEL_MAX) {
 				Cascade_value += 1;
 				lift_a_altura(alturas_cascade[Cascade_value], LIFT_VEL_SUBIR);
@@ -272,7 +273,7 @@ void opcontrol() {
 			}
 		}
 		//B: baja un nivel
-		else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B)) {
+		else if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B)) {
 			if (Cascade_value > 0) {
 				Cascade_value -= 1;
 				lift_a_altura(alturas_cascade[Cascade_value], LIFT_VEL_BAJAR);
@@ -280,7 +281,7 @@ void opcontrol() {
 			}
 		}
 		//L1: hasta abajo
-		else if (master.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L1)) {
+		else if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L1)) {
 			Cascade_value = 0;
 			lift_a_altura(alturas_cascade[0], LIFT_VEL_BAJAR);
 			bajando_a_cero = true;
