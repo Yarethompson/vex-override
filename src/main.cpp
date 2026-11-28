@@ -3,97 +3,190 @@
 #include <vector>
 
 //Drive: 4 motores verdes (2 por lado, en MotorGroup)
-//Brazo doble reversa (DR4B): 2 motores rojos, engrane 36 -> 84
+//Doble reversa (DR4B): 2 motores rojos, engrane 36 -> 84
 //Garra: 1 motor verde
+//Toogle: 1 motor verde
 
 //Drive
-pros::MotorGroup drive_izq({-1, -4});    //izquierda: delantero 1, trasero 4
-pros::MotorGroup drive_der({2, 3});  //derecha: delantero 2, trasero 3
+pros::MotorGroup drive_izq({-1, -4});	//izquierda: delantero 1, trasero 4
+pros::MotorGroup drive_der({2, 3});		//derecha: delantero 2, trasero 3
 
-//DR4B
-pros::Motor cascade1(7);	//lado derecho
-pros::Motor cascade2(8);	//lado izquierdo
-
-//Garra
+//Doble reversa (DR4B)
+pros::Motor motor_doble_reversa_derecho(7);		//lado derecho
+pros::Motor motor_doble_reversa_izquierdo(8);	//lado izquierdo
 pros::Motor garra(5);
+pros::Motor motor_toogle(6);	//motor toogle (verde). Cambia el puerto si lo conectaste en otro
 
-//Sentido de cada motor del brazo.
-const int DIR_C1 = -1;
-const int DIR_C2 =  1;
+//Sentido de giro de cada motor de la doble reversa
+const int Sentido_doble_reversa_derecha   = -1;
+const int Sentido_doble_reversa_izquierda =  1;
 
-//Velocidades del brazo (RPM, rojo máx. 100)
-const int LIFT_VEL_SUBIR = 75;
-const int LIFT_VEL_BAJAR = 60;
+//Velocidades de la doble reversa (RPM, rojo máx. 100)
+const int Velocidad_subir_doble_reversa = 75;
+const int Velocidad_bajar_doble_reversa = 60;
 
 //Alturas de cada nivel (counts del motor)
-//Nivel:                       0    1    2    3    4
-const int alturas_cascade[] = {0, 1310, 2010, 2700};
-const int NIVEL_MAX = 3;
-const int NUM_NIVELES = NIVEL_MAX + 1;
+//Nivel:                                    0    1    2    3
+const int alturas_doble_reversa_teleop[]    = {0, 1310, 2010, 2700};	//teleop
+const int alturas_doble_reversa_autonomo[]  = {0, 640, 1005, 1350};		//autónomo (la mitad)
+const int Nivel_maximo    = 3;
+const int Cantidad_niveles = Nivel_maximo + 1;
 
-//Drive más lento con el brazo alto
-const double ALTURA_LENTO = 1600;	//counts
-const float  FACTOR_LENTO = 0.6f;	//60 %
+//Drive más lento con la doble reversa alta
+const double Altura_para_reducir_velocidad = 1600;	//counts
+const float  Factor_velocidad_reducida     = 0.6f;	//60 %
 
 //Garra
-const int GARRA_LIMITE_MA = 1900;	//límite de corriente (mA)
-const int GARRA_CERRAR    = 90;		//potencia para cerrar (si abre, poner -60)
+const int GARRA_CERRAR = 65;	//potencia para cerrar (máx. 127)
+const int GARRA_ABRIR  = -50;	//potencia para abrir (negativa, suave). Si no abre bien, subir a -50 o -60
 
-//Funciones del brazo
+//Toogle
+const int      Potencia_activar_toogle    = 127;	//potencia al ACTIVAR (máxima, 127)
+const uint32_t Tiempo_activar_toogle      = 1000;	//ms que gira al ACTIVAR
+const int      Potencia_desactivar_toogle = 127;	//magnitud al DESACTIVAR: el código la aplica NEGATIVA (-127)
+const uint32_t Tiempo_desactivar_toogle   = 1000;	//ms que gira al DESACTIVAR
+const uint32_t Espera_para_subir_doble_reversa = 500;	//ms desde que empieza a desactivar hasta que la doble reversa ya puede subir
+
+bool toogle_activado = false;					//estado actual (empieza desactivado)
+volatile bool toogle_en_movimiento = false;		//true mientras está girando
+volatile uint32_t toogle_momento_fin = 0;		//momento en que debe apagarse
+volatile uint32_t toogle_momento_inicio = 0;	//momento en que empezó a girar
+
+//Seguridad con la doble reversa
+const double Altura_maxima_para_activar_toogle = 20;	//counts: si la doble reversa pasa de esta altura, el toogle se
+														//regresa a DESACTIVADO solo y no se deja ACTIVAR
+const uint32_t Espera_abajo_para_activar_toogle = 500;	//ms con la doble reversa abajo antes de que el toogle se active solo
+pros::Mutex candado_toogle;								//evita que dos tareas cambien el toogle al mismo tiempo
+double altura_doble_reversa();							//(se define más abajo)
+volatile bool seguridad_toogle_activa = true;			//true = regreso automático y bloqueo con la doble reversa arriba (teleop)
+														//el autónomo la apaga mientras corre
+
+//Activa (true = potencia positiva) o desactiva (false = potencia negativa)
+//Devuelve true si aceptó el cambio. No hace nada (y devuelve false) si:
+//  - ya está en ese estado
+//  - todavía está girando
+//  - quieres ACTIVAR y la doble reversa no está abajo (desactivar siempre se permite)
+bool cambiar_estado_toogle(bool activar) {
+	candado_toogle.take();
+	bool aceptado = !(toogle_en_movimiento || activar == toogle_activado ||
+	                  (activar && seguridad_toogle_activa &&
+	                   altura_doble_reversa() > Altura_maxima_para_activar_toogle));
+	if (aceptado) {
+		toogle_activado = activar;
+		motor_toogle.move(activar ? Potencia_activar_toogle : -Potencia_desactivar_toogle);
+		toogle_momento_inicio = pros::millis();
+		toogle_momento_fin = toogle_momento_inicio +
+		                     (activar ? Tiempo_activar_toogle : Tiempo_desactivar_toogle);
+		toogle_en_movimiento = true;
+	}
+	candado_toogle.give();
+	return aceptado;
+}
+
+//Apaga el motor cuando termina su tiempo (1 s)
+void apagar_toogle_al_terminar() {
+	if (toogle_en_movimiento && (int32_t)(pros::millis() - toogle_momento_fin) >= 0) {
+		motor_toogle.move(0);
+		toogle_en_movimiento = false;
+	}
+}
+
+//Corta la activación en curso y regresa el toogle de inmediato (potencia máxima negativa)
+//Solo regresa lo que ya avanzó: tiempo de regreso = tiempo transcurrido * potencia de activar / potencia de desactivar
+//Devuelve true si estaba activándose y lo cortó
+bool regresar_toogle_de_inmediato() {
+	candado_toogle.take();
+	bool se_estaba_activando = toogle_activado && toogle_en_movimiento;
+	if (se_estaba_activando) {
+		uint32_t ahora = pros::millis();
+		uint32_t tiempo_transcurrido = ahora - toogle_momento_inicio;
+		if (tiempo_transcurrido > Tiempo_activar_toogle) tiempo_transcurrido = Tiempo_activar_toogle;
+		uint32_t tiempo_regreso = tiempo_transcurrido * Potencia_activar_toogle / Potencia_desactivar_toogle;
+		toogle_activado = false;
+		motor_toogle.move(-Potencia_desactivar_toogle);
+		toogle_momento_inicio = ahora;
+		toogle_momento_fin = ahora + tiempo_regreso;
+	}
+	candado_toogle.give();
+	return se_estaba_activando;
+}
+
+//Si la doble reversa sube y el toogle está activado, lo regresa a desactivado (1 s)
+//Si todavía está girando, espera a que termine y luego lo regresa
+void vigilar_toogle_con_doble_reversa() {
+	if (seguridad_toogle_activa && toogle_activado && !toogle_en_movimiento &&
+	    altura_doble_reversa() > Altura_maxima_para_activar_toogle) {
+		cambiar_estado_toogle(false);
+	}
+}
+
+//Tarea en segundo plano (revisa cada 10 ms)
+void funcion_tarea_toogle(void*) {
+	while (true) {
+		apagar_toogle_al_terminar();
+		vigilar_toogle_con_doble_reversa();
+		pros::delay(10);
+	}
+}
+pros::Task* tarea_toogle = nullptr;
+
+//Funciones de la doble reversa
 
 //Modo de freno de los 2 motores
-void lift_freno(pros::motor_brake_mode_e_t modo) {
-	cascade1.set_brake_mode(modo);
-	cascade2.set_brake_mode(modo);
+void modo_freno_doble_reversa(pros::motor_brake_mode_e_t modo) {
+	motor_doble_reversa_derecho.set_brake_mode(modo);
+	motor_doble_reversa_izquierdo.set_brake_mode(modo);
 }
 
-//Mueve el brazo a una altura (positivo = arriba)
-void lift_a_altura(double altura, int vel) {
-	lift_freno(pros::E_MOTOR_BRAKE_HOLD);
-	cascade1.move_absolute(DIR_C1 * altura, vel);
-	cascade2.move_absolute(DIR_C2 * altura, vel);
+//Mueve la doble reversa a una altura (positivo = arriba)
+void mover_doble_reversa_a_altura(double altura, int velocidad) {
+	modo_freno_doble_reversa(pros::E_MOTOR_BRAKE_HOLD);
+	motor_doble_reversa_derecho.move_absolute(Sentido_doble_reversa_derecha * altura, velocidad);
+	motor_doble_reversa_izquierdo.move_absolute(Sentido_doble_reversa_izquierda * altura, velocidad);
 }
 
-//Suelta el brazo abajo para que no gaste corriente
-void lift_descansar() {
-	lift_freno(pros::E_MOTOR_BRAKE_COAST);
-	cascade1.brake();
-	cascade2.brake();
+//Suelta la doble reversa abajo para que no gaste corriente
+void soltar_doble_reversa() {
+	modo_freno_doble_reversa(pros::E_MOTOR_BRAKE_COAST);
+	motor_doble_reversa_derecho.brake();
+	motor_doble_reversa_izquierdo.brake();
 }
 
 //Altura actual (promedio de los 2 motores)
-double lift_altura() {
-	return (DIR_C1 * cascade1.get_position() +
-	        DIR_C2 * cascade2.get_position()) / 2.0;
+double altura_doble_reversa() {
+	return (Sentido_doble_reversa_derecha * motor_doble_reversa_derecho.get_position() +
+	        Sentido_doble_reversa_izquierda * motor_doble_reversa_izquierdo.get_position()) / 2.0;
 }
 
 //Temperatura del motor más caliente
-double lift_temp_max() {
-	return fmax(cascade1.get_temperature(), cascade2.get_temperature());
+double temperatura_maxima_doble_reversa() {
+	return fmax(motor_doble_reversa_derecho.get_temperature(),
+	            motor_doble_reversa_izquierdo.get_temperature());
 }
 
 //Nivel más cercano a una altura
-int nivel_mas_cercano(double altura) {
-	int mejor = 0;
-	for (int i = 1; i < NUM_NIVELES; i++) {
-		if (fabs(altura - alturas_cascade[i]) < fabs(altura - alturas_cascade[mejor])) mejor = i;
+int nivel_doble_reversa_mas_cercano(double altura) {
+	int mejor_nivel = 0;
+	for (int nivel = 1; nivel < Cantidad_niveles; nivel++) {
+		if (fabs(altura - alturas_doble_reversa_teleop[nivel]) <
+		    fabs(altura - alturas_doble_reversa_teleop[mejor_nivel])) mejor_nivel = nivel;
 	}
-	return mejor;
+	return mejor_nivel;
 }
 
 //Funciones generales
 
 //true si el motor ya llegó
-bool llego(pros::Motor& m, double tolerancia = 10) {
-	return fabs(m.get_position() - m.get_target_position()) <= tolerancia;
+bool motor_llego_a_objetivo(pros::Motor& motor, double tolerancia = 10) {
+	return fabs(motor.get_position() - motor.get_target_position()) <= tolerancia;
 }
 
 //true si todo el grupo ya llegó
-bool llego_grupo(pros::MotorGroup& g, double tolerancia = 10) {
-	std::vector<double> pos = g.get_position_all();
-	std::vector<double> obj = g.get_target_position_all();
-	for (size_t i = 0; i < pos.size() && i < obj.size(); i++) {
-		if (fabs(pos[i] - obj[i]) > tolerancia) return false;
+bool grupo_llego_a_objetivo(pros::MotorGroup& grupo, double tolerancia = 10) {
+	std::vector<double> posiciones = grupo.get_position_all();
+	std::vector<double> objetivos  = grupo.get_target_position_all();
+	for (size_t i = 0; i < posiciones.size() && i < objetivos.size(); i++) {
+		if (fabs(posiciones[i] - objetivos[i]) > tolerancia) return false;
 	}
 	return true;
 }
@@ -101,238 +194,360 @@ bool llego_grupo(pros::MotorGroup& g, double tolerancia = 10) {
 //Abre o cierra la garra
 void garra_set(bool cerrar) {
 	if (cerrar) garra.move(GARRA_CERRAR);	//cierra con potencia
-	else        garra.move_absolute(0, 100);	//abre (posición 0)
+	else        garra.move(GARRA_ABRIR);		//abre con potencia negativa suave
 }
 
 //LCD
 void on_center_button() {
-	static bool pressed = false;
-	pressed = !pressed;
-	if (pressed) pros::lcd::set_text(2, "I was pressed!");
-	else         pros::lcd::clear_line(2);
+	static bool presionado = false;
+	presionado = !presionado;
+	if (presionado) pros::lcd::set_text(2, "I was pressed!");
+	else            pros::lcd::clear_line(2);
 }
 
-//Initialize: configura y pone en 0 al encender (brazo abajo, garra abierta)
+//Initialize: configura y pone en 0 al encender (doble reversa abajo, garra abierta)
 void initialize() {
 	pros::lcd::initialize();
 	pros::lcd::set_text(1, "Hello ZERO-OHMS!");
 	pros::lcd::register_btn1_cb(on_center_button);
 
 	//Drive: verde
-	for (pros::MotorGroup* g : {&drive_izq, &drive_der}) {
-		g->set_gearing_all(pros::E_MOTOR_GEAR_GREEN);
-		g->set_encoder_units_all(pros::E_MOTOR_ENCODER_COUNTS);
-		g->set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
-		g->tare_position_all();
+	for (pros::MotorGroup* grupo : {&drive_izq, &drive_der}) {
+		grupo->set_gearing_all(pros::E_MOTOR_GEAR_GREEN);
+		grupo->set_encoder_units_all(pros::E_MOTOR_ENCODER_COUNTS);
+		grupo->set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+		grupo->tare_position_all();
 	}
 
-	//Brazo: rojo
-	for (pros::Motor* m : {&cascade1, &cascade2}) {
-		m->set_gearing(pros::E_MOTOR_GEAR_RED);
-		m->set_encoder_units(pros::E_MOTOR_ENCODER_COUNTS);
-		m->set_brake_mode(pros::E_MOTOR_BRAKE_COAST);	//descansa abajo
-		m->tare_position();
+	//Doble reversa: rojo
+	for (pros::Motor* motor : {&motor_doble_reversa_derecho, &motor_doble_reversa_izquierdo}) {
+		motor->set_gearing(pros::E_MOTOR_GEAR_RED);
+		motor->set_encoder_units(pros::E_MOTOR_ENCODER_COUNTS);
+		motor->set_brake_mode(pros::E_MOTOR_BRAKE_COAST);	//descansa abajo
+		motor->tare_position();
 	}
 
 	//Garra: verde con límite de corriente
 	garra.set_gearing(pros::E_MOTOR_GEAR_GREEN);
 	garra.set_encoder_units(pros::E_MOTOR_ENCODER_COUNTS);
-	garra.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
-	garra.set_current_limit(GARRA_LIMITE_MA);
+	garra.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	garra.tare_position();
+
+	//Toogle: verde
+	motor_toogle.set_gearing(pros::E_MOTOR_GEAR_GREEN);
+	motor_toogle.set_encoder_units(pros::E_MOTOR_ENCODER_COUNTS);
+	motor_toogle.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);	//se queda en su lugar al apagarse
+	motor_toogle.tare_position();
+	tarea_toogle = new pros::Task(funcion_tarea_toogle);	//apaga el motor al terminar su tiempo
 }
 
 void disabled() {}
 void competition_initialize() {}
 
+//Datos del robot para el autónomo
+const double Diametro_rueda     = 4.0;			//pulgadas
+const double Relacion_engranes  = 84.0 / 60.0;	//vueltas de rueda por vuelta de motor
+												//(si sale al revés, poner 60.0 / 84.0)
+const double Ancho_entre_ruedas = 12.0;			//pulgadas: centro de rueda izq a centro de rueda der. MÍDELO
+
+//Ajustes (empiezan en 1.0)
+//Factor_correccion_distancia = lo que pediste / lo que avanzó de verdad
+//Factor_correccion_giro      = lo que pediste / lo que giró de verdad
+const double Factor_correccion_distancia = 1.0;
+const double Factor_correccion_giro      = 1.0;
+
+//Conversiones (no tocar)
+const double Counts_por_pulgada = (900.0 / (M_PI * Diametro_rueda * Relacion_engranes)) * Factor_correccion_distancia;
+const double Counts_por_grado   = (M_PI * Ancho_entre_ruedas / 360.0) * Counts_por_pulgada * Factor_correccion_giro;
+
 //Autónomo
 void autonomous() {
 	//Tiempos máximos de espera (por si el robot se atora)
-	const uint32_t TIMEOUT_DRIVE   = 2000;	//ms
-	const uint32_t TIMEOUT_CASCADE = 2500;	//ms
-	const uint32_t TIMEOUT_GARRA   = 1000;	//ms
+	const uint32_t Tiempo_limite_drive          = 4000;	//ms
+	const uint32_t Tiempo_limite_doble_reversa  = 3000;	//ms
 
-	//Espera hasta que "listo()" sea true o se acabe el tiempo
-	auto esperar = [&](auto listo, uint32_t timeout_ms) {
+	seguridad_toogle_activa = false;	//en autónomo tú decides cuándo activar el toogle
+
+	uint32_t tiempo_inicio_autonomo = pros::millis();
+
+	//Espera hasta que "condicion_cumplida()" sea true o se acabe el tiempo
+	auto esperar = [&](auto condicion_cumplida, uint32_t tiempo_limite_ms) {
 		uint32_t inicio = pros::millis();
-		while (pros::millis() - inicio < timeout_ms) {
-			if (listo()) break;
+		while (pros::millis() - inicio < tiempo_limite_ms) {
+			if (condicion_cumplida()) break;
 			pros::delay(10);
 		}
 	};
 
-	//Mover: cada lado lo que le digas (izq, der, vel, pausa)
-	auto mover = [&](double izq, double der, int vel, int pausa_ms = 50) {
-		drive_izq.move_relative(izq, vel);
-		drive_der.move_relative(der, vel);
-		esperar([&] { return llego_grupo(drive_izq) && llego_grupo(drive_der); }, TIMEOUT_DRIVE);
+	//Mover: cada lado lo que le digas en counts (izquierda, derecha, velocidad, pausa)
+	auto mover_lados = [&](double counts_izquierda, double counts_derecha, int velocidad, int pausa_ms = 50) {
+		drive_izq.move_relative(counts_izquierda, velocidad);
+		drive_der.move_relative(counts_derecha, velocidad);
+		esperar([&] { return grupo_llego_a_objetivo(drive_izq) &&
+		                     grupo_llego_a_objetivo(drive_der); },
+		        Tiempo_limite_drive);
 		pros::delay(pausa_ms);	//que se asiente
 	};
 
-	//Atajos para no escribir los signos
-	auto avanzar = [&](double counts, int vel, int pausa_ms = 50) {
-		mover(counts, counts, vel, pausa_ms);	//(-) retrocede
+	//Atajos en counts
+	auto avanzar = [&](double counts, int velocidad, int pausa_ms = 50) {
+		mover_lados(counts, counts, velocidad, pausa_ms);	//(-) retrocede
 	};
-	auto girar = [&](double counts, int vel, int pausa_ms = 50) {
-		mover(counts, -counts, vel, pausa_ms);	//(-) gira al otro lado
+	auto girar = [&](double counts, int velocidad, int pausa_ms = 50) {
+		mover_lados(counts, -counts, velocidad, pausa_ms);	//(-) gira al otro lado
 	};
 
-	//Brazo a un nivel (esperar = false para que siga el código)
-	auto mover_cascade = [&](int nivel, int vel, bool esperar_llegar = true) {
-		lift_a_altura(alturas_cascade[nivel], vel);
-		if (!esperar_llegar) return;
-		esperar([&] { return llego(cascade1, 20) && llego(cascade2, 20); },
-		        TIMEOUT_CASCADE);
-		if (nivel == 0) lift_descansar();	//abajo: soltar
+	//Los que vas a usar
+	//Pulgadas: (+) avanza, (-) retrocede
+	auto avanzar_pulgadas = [&](double pulgadas, int velocidad, int pausa_ms = 50) {
+		avanzar(pulgadas * Counts_por_pulgada, velocidad, pausa_ms);
+	};
+	//Grados: (+) derecha, (-) izquierda
+	auto girar_grados = [&](double grados, int velocidad, int pausa_ms = 150) {
+		girar(grados * Counts_por_grado, velocidad, pausa_ms);
+	};
+
+	//Doble reversa a un nivel, sube o baja (esperar_llegada = false para que siga el código)
+	auto mover_doble_reversa = [&](int nivel, int velocidad, bool esperar_llegada = true) {
+		mover_doble_reversa_a_altura(alturas_doble_reversa_autonomo[nivel], velocidad);	//alturas del autónomo
+		if (!esperar_llegada) return;
+		esperar([&] { return motor_llego_a_objetivo(motor_doble_reversa_derecho, 20) &&
+		                     motor_llego_a_objetivo(motor_doble_reversa_izquierdo, 20); },
+		        Tiempo_limite_doble_reversa);
+		if (nivel == 0) soltar_doble_reversa();	//abajo: soltar
 	};
 
 	//Garra: cierra (true) o abre (false) y espera
-	auto mover_garra = [&](bool cerrar) {
+	auto mover_garra = [&](bool cerrar, int pausa_ms = 400) {
 		garra_set(cerrar);
-		if (cerrar) pros::delay(400);	//tiempo para que apriete
-		else        esperar([&] { return llego(garra); }, TIMEOUT_GARRA);
+		pros::delay(pausa_ms);	//tiempo para que apriete o abra (ya no hay posición objetivo que esperar)
+	};
+
+	//Toogle: activa (true) o desactiva (false)
+	//Primero espera a que termine el giro anterior (si lo hay).
+	//esperar_termino = true  -> espera 1 s de este giro
+	//esperar_termino = false -> el código sigue mientras el motor gira en segundo plano
+	auto mover_toogle = [&](bool activar, bool esperar_termino = true) {
+		esperar([&] { return !toogle_en_movimiento; }, Tiempo_activar_toogle + 500);
+		if (!cambiar_estado_toogle(activar)) return;	//bloqueado (doble reversa arriba) o ya estaba así: no espera
+		if (!esperar_termino) return;
+		esperar([&] { return !toogle_en_movimiento; }, Tiempo_activar_toogle + 500);
 	};
 
 	//Evita avisos por lambdas que aún no se usan
-	(void)avanzar; (void)girar; (void)mover_cascade; (void)mover_garra;
+	(void)avanzar; (void)girar; (void)avanzar_pulgadas; (void)girar_grados;
+	(void)mover_doble_reversa; (void)mover_garra; (void)mover_toogle;
 
-	//Secuencia
-	mover( 310,  310, 150);			//mov 1
-	mover( 300, -300, 130);			//mov 2
-	mover( 270,  270, 150);			//mov 3
-	mover(-210, -210, 150);			//mov 4
-	mover(-330,  330, 130, 150);	//mov 5
-	mover( 810,  810, 160);			//mov 6
+	//Secuencia (ejemplo, cámbiala por la tuya)
+	mover_garra(true);
+	avanzar_pulgadas(4, 150);
+	mover_doble_reversa(1, Velocidad_subir_doble_reversa, false);
+	girar_grados(-74, 80);
+	avanzar_pulgadas(10.5, 100, 500);
+	mover_garra(false);
 
-	//Ejemplos (descomentar)
-	// avanzar(300, 150);				//derecho
-	// girar(200, 130);					//sobre su eje
-	// mover(400, 200, 150);			//curva
+	//Ejemplo con toogle (descomentar):
+	// mover_toogle(true, false);		//activa sin esperar (gira 1 s en segundo plano)
+	// avanzar_pulgadas(-10, 120);		//mientras retrocede
+	// mover_toogle(false);				//espera lo que falte y desactiva
 
-	// mover_garra(true);				//cierra
-	// mover_cascade(2, LIFT_VEL_SUBIR);	//sube a nivel 2
-	// mover_garra(false);				//abre
-	// mover_cascade(0, LIFT_VEL_BAJAR);	//baja
+	//Otros ejemplos con doble reversa y garra (descomentar)
+	// mover_garra(true);												//cierra
+	// mover_doble_reversa(2, Velocidad_subir_doble_reversa, false);	//sube sin esperar
+	// avanzar_pulgadas(10, 120);										//mientras avanza
+	// mover_garra(false);												//abre
+	// mover_doble_reversa(0, Velocidad_bajar_doble_reversa);			//baja
 
-	// mover_cascade(2, LIFT_VEL_SUBIR, false);	//sube sin esperar
-	// avanzar(270, 150);						//mientras avanza
+	//Tiempo que tardó (debe ser menor a 60000 ms en Skills)
+	pros::lcd::print(6, "Auto: %lu ms", (unsigned long)(pros::millis() - tiempo_inicio_autonomo));
+
+	seguridad_toogle_activa = true;	//vuelve la seguridad para teleop
 }
 
 //Rampa
-const float RAMP_ACELERAR      = 13.0f;
-const float RAMP_FRENAR        = 17.0f;
-const float RAMP_GIRO_ACELERAR = 13.2f;
-const float RAMP_GIRO_FRENAR   = 14.0f;
+const float Rampa_aceleracion_avance = 13.0f;
+const float Rampa_frenado_avance     = 17.0f;
+const float Rampa_aceleracion_giro   = 13.2f;
+const float Rampa_frenado_giro       = 14.0f;
 
 //Limita entre -127 y 127
-int limitar127(int valor) {
-	if (valor > 127)  return 127;
-	if (valor < -127) return -127;
-	return valor;
+int limitar_potencia(int potencia) {
+	if (potencia > 127)  return 127;
+	if (potencia < -127) return -127;
+	return potencia;
 }
 
 //Suaviza el cambio de velocidad
-float rampa(float actual, float objetivo, float paso_acelerar, float paso_frenar) {
-	bool acelerando = (objetivo * actual >= 0) && (fabsf(objetivo) > fabsf(actual));
+float suavizar_velocidad(float velocidad_actual, float velocidad_objetivo, float paso_acelerar, float paso_frenar) {
+	bool acelerando = (velocidad_objetivo * velocidad_actual >= 0) &&
+	                  (fabsf(velocidad_objetivo) > fabsf(velocidad_actual));
 	float paso = acelerando ? paso_acelerar : paso_frenar;
-	if (objetivo > actual + paso) return actual + paso;
-	if (objetivo < actual - paso) return actual - paso;
-	return objetivo;
+	if (velocidad_objetivo > velocidad_actual + paso) return velocidad_actual + paso;
+	if (velocidad_objetivo < velocidad_actual - paso) return velocidad_actual - paso;
+	return velocidad_objetivo;
 }
 
 //Teleop
 //Stick izq Y = avanzar | Stick der X = girar
-//A = sube nivel | B = baja nivel | L1 = hasta abajo | R1 = garra
+//A = sube nivel | B = baja nivel | L1 = hasta abajo | R1 = garra | el toogle es automático
+//(A, B, L1 y R1 son del control secundario)
+//Toogle automático: doble reversa abajo 0.5 s -> se activa solo (una vez por bajada)
+//Al subir la doble reversa (A): el toogle se desactiva (1 s, potencia máxima) y la doble reversa sube a los 0.5 s
+//Abajo + Derecha (control principal) = correr el autónomo para probarlo
 void opcontrol() {
-	pros::Controller master(pros::E_CONTROLLER_MASTER);
-	pros::Controller partner(pros::E_CONTROLLER_PARTNER);
+	pros::Controller control_principal(pros::E_CONTROLLER_MASTER);
+	pros::Controller control_secundario(pros::E_CONTROLLER_PARTNER);
 
 	bool GARRA = garra.get_position() > 60;	//estado real de la garra
-	float dir_actual  = 0;
-	float turn_actual = 0;
+	float avance_actual = 0;
+	float giro_actual   = 0;
 
-	int Cascade_value = nivel_mas_cercano(lift_altura());	//nivel inicial
+	int nivel_actual = nivel_doble_reversa_mas_cercano(altura_doble_reversa());	//nivel inicial
 
-	bool bajando_a_cero = false;	//true cuando va al nivel 0
-	int ciclo_ctrl = 0;
-	int ciclo_lcd  = 0;
+	int  nivel_pendiente_por_subir = -1;		//nivel al que el driver quiere subir (-1 = ninguno)
+	bool doble_reversa_abajo = false;			//true mientras la doble reversa está en la posición 0
+	uint32_t momento_llegada_abajo = 0;			//momento en que llegó abajo (ms)
+	bool toogle_activado_automaticamente = false;	//ya activó el toogle solo en esta bajada
+	bool bajando_a_nivel_cero = false;			//true cuando va al nivel 0
+	int ciclos_pantalla_control = 0;
+	int ciclos_pantalla_brain   = 0;
 
 	while (true) {
+		//Probar el autónomo (Abajo + Derecha)
+		if (control_principal.get_digital(pros::E_CONTROLLER_DIGITAL_DOWN) &&
+		    control_principal.get_digital(pros::E_CONTROLLER_DIGITAL_RIGHT)) {
+			autonomous();
+			//Al regresar, el estado de la doble reversa y la garra pudo cambiar
+			nivel_actual = nivel_doble_reversa_mas_cercano(altura_doble_reversa());
+			GARRA = garra.get_position() > 60;
+			bajando_a_nivel_cero = false;
+			nivel_pendiente_por_subir = -1;
+			doble_reversa_abajo = false;
+			toogle_activado_automaticamente = false;
+			avance_actual = 0;
+			giro_actual = 0;
+		}
+
 		//Garra (R1)
-		if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
+		if (control_secundario.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
 			GARRA = !GARRA;
 			garra_set(GARRA);
 		}
 
 		//A: sube un nivel
-		if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) {
-			if (Cascade_value < NIVEL_MAX) {
-				Cascade_value += 1;
-				lift_a_altura(alturas_cascade[Cascade_value], LIFT_VEL_SUBIR);
-				bajando_a_cero = false;
+		if (control_secundario.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) {
+			if (nivel_actual < Nivel_maximo) {
+				nivel_actual += 1;
+				nivel_pendiente_por_subir = nivel_actual;	//sube cuando el toogle ya esté desactivado
+				bajando_a_nivel_cero = false;
 			}
 		}
 		//B: baja un nivel
-		else if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B)) {
-			if (Cascade_value > 0) {
-				Cascade_value -= 1;
-				lift_a_altura(alturas_cascade[Cascade_value], LIFT_VEL_BAJAR);
-				bajando_a_cero = (Cascade_value == 0);
+		else if (control_secundario.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B)) {
+			if (nivel_actual > 0) {
+				nivel_actual -= 1;
+				if (nivel_pendiente_por_subir >= 0) {	//aún esperando al toogle: solo ajusta el objetivo
+					nivel_pendiente_por_subir = (nivel_actual > 0) ? nivel_actual : -1;
+				} else {
+					mover_doble_reversa_a_altura(alturas_doble_reversa_teleop[nivel_actual],
+					                             Velocidad_bajar_doble_reversa);
+				}
+				bajando_a_nivel_cero = (nivel_actual == 0);
 			}
 		}
 		//L1: hasta abajo
-		else if (partner.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L1)) {
-			Cascade_value = 0;
-			lift_a_altura(alturas_cascade[0], LIFT_VEL_BAJAR);
-			bajando_a_cero = true;
+		else if (control_secundario.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L1)) {
+			nivel_actual = 0;
+			nivel_pendiente_por_subir = -1;
+			mover_doble_reversa_a_altura(alturas_doble_reversa_teleop[0], Velocidad_bajar_doble_reversa);
+			bajando_a_nivel_cero = true;
 		}
 
-		//Ya abajo: soltar el brazo
-		if (bajando_a_cero && lift_altura() < 15) {
-			lift_descansar();
-			bajando_a_cero = false;
+		//Ya abajo: soltar la doble reversa
+		if (bajando_a_nivel_cero && altura_doble_reversa() < 15) {
+			soltar_doble_reversa();
+			bajando_a_nivel_cero = false;
+		}
+
+		//Subida pendiente: primero se desactiva el toogle y luego sube la doble reversa
+		if (nivel_pendiente_por_subir >= 0) {
+			if (toogle_activado && toogle_en_movimiento) {
+				regresar_toogle_de_inmediato();	//se estaba activando: corta y lo regresa de inmediato
+			} else if (toogle_activado) {
+				cambiar_estado_toogle(false);	//empieza a desactivar (potencia máxima, 1 s, en segundo plano)
+			} else if (!toogle_en_movimiento ||
+			           pros::millis() - toogle_momento_inicio >= Espera_para_subir_doble_reversa) {
+				//ya pasó 0.5 s desde que empezó a desactivar (el toogle termina solo): sube
+				mover_doble_reversa_a_altura(alturas_doble_reversa_teleop[nivel_pendiente_por_subir],
+				                             Velocidad_subir_doble_reversa);
+				nivel_pendiente_por_subir = -1;
+			}
+		}
+
+		//Toogle automático: doble reversa abajo 0.5 s -> se activa (una sola vez por bajada)
+		bool doble_reversa_esta_abajo_ahora = (altura_doble_reversa() < Altura_maxima_para_activar_toogle) &&
+		                                      (nivel_actual == 0) && (nivel_pendiente_por_subir < 0);
+		if (doble_reversa_esta_abajo_ahora) {
+			if (!doble_reversa_abajo) {
+				doble_reversa_abajo = true;
+				momento_llegada_abajo = pros::millis();
+			}
+			if (!toogle_activado_automaticamente &&
+			    pros::millis() - momento_llegada_abajo >= Espera_abajo_para_activar_toogle) {
+				//si ya está activado cuenta como hecho; si aún gira, reintenta en el siguiente ciclo
+				if (toogle_activado || cambiar_estado_toogle(true)) toogle_activado_automaticamente = true;
+			}
+		} else {
+			doble_reversa_abajo = false;
+			toogle_activado_automaticamente = false;	//cuando la doble reversa vuelva a bajar, se activa otra vez
 		}
 
 		//Drive (arcade con rampa)
-		float dir_objetivo  = master.get_analog(ANALOG_LEFT_Y);
-		float turn_objetivo = master.get_analog(ANALOG_RIGHT_X);
+		float avance_objetivo = control_principal.get_analog(ANALOG_LEFT_Y);
+		float giro_objetivo   = control_principal.get_analog(ANALOG_RIGHT_X);
 
-		//Más lento con el brazo alto
-		if (lift_altura() > ALTURA_LENTO) {
-			dir_objetivo  *= FACTOR_LENTO;
-			turn_objetivo *= FACTOR_LENTO;
+		//Más lento con la doble reversa alta
+		if (altura_doble_reversa() > Altura_para_reducir_velocidad) {
+			avance_objetivo *= Factor_velocidad_reducida;
+			giro_objetivo   *= Factor_velocidad_reducida;
 		}
 
-		dir_actual  = rampa(dir_actual,  dir_objetivo,  RAMP_ACELERAR,      RAMP_FRENAR);
-		turn_actual = rampa(turn_actual, turn_objetivo, RAMP_GIRO_ACELERAR, RAMP_GIRO_FRENAR);
+		avance_actual = suavizar_velocidad(avance_actual, avance_objetivo,
+		                                   Rampa_aceleracion_avance, Rampa_frenado_avance);
+		giro_actual   = suavizar_velocidad(giro_actual, giro_objetivo,
+		                                   Rampa_aceleracion_giro, Rampa_frenado_giro);
 
 		//Mezcla arcade (stick a la derecha = gira a la derecha)
-		float izq_f = dir_actual + turn_actual;
-		float der_f = dir_actual - turn_actual;
+		float potencia_izquierda = avance_actual + giro_actual;
+		float potencia_derecha   = avance_actual - giro_actual;
 
 		//Si alguno pasa de 127, reduce los dos igual para no perder la curva
-		float maximo = fmaxf(fabsf(izq_f), fabsf(der_f));
-		if (maximo > 127.0f) {
-			izq_f *= 127.0f / maximo;
-			der_f *= 127.0f / maximo;
+		float potencia_maxima = fmaxf(fabsf(potencia_izquierda), fabsf(potencia_derecha));
+		if (potencia_maxima > 127.0f) {
+			potencia_izquierda *= 127.0f / potencia_maxima;
+			potencia_derecha   *= 127.0f / potencia_maxima;
 		}
 
-		drive_izq.move(limitar127((int)roundf(izq_f)));
-		drive_der.move(limitar127((int)roundf(der_f)));
+		drive_izq.move(limitar_potencia((int)roundf(potencia_izquierda)));
+		drive_der.move(limitar_potencia((int)roundf(potencia_derecha)));
 
 		//Control: H = altura, N = nivel, T = temperatura (cada 60 ms)
-		if (++ciclo_ctrl >= 3) {
-			ciclo_ctrl = 0;
-			master.print(0, 0, "H%-5.0f N%d T%2.0f   ", lift_altura(), Cascade_value, lift_temp_max());
+		if (++ciclos_pantalla_control >= 3) {
+			ciclos_pantalla_control = 0;
+			control_principal.print(0, 0, "H%-5.0f N%d T%2.0f   ",
+			                       altura_doble_reversa(), nivel_actual, temperatura_maxima_doble_reversa());
 		}
 		//Brain (cada 100 ms)
-		if (++ciclo_lcd >= 5) {
-			ciclo_lcd = 0;
-			pros::lcd::print(3, "Alt:%.0f  Nivel:%d", lift_altura(), Cascade_value);
+		if (++ciclos_pantalla_brain >= 5) {
+			ciclos_pantalla_brain = 0;
+			pros::lcd::print(3, "Alt:%.0f  Nivel:%d", altura_doble_reversa(), nivel_actual);
 			pros::lcd::print(4, "M7:%.0f  M8:%.0f",
-			                 cascade1.get_position(), cascade2.get_position());
+			                 motor_doble_reversa_derecho.get_position(),
+			                 motor_doble_reversa_izquierdo.get_position());
 			pros::lcd::print(5, "T M7:%.0f M8:%.0f",
-			                 cascade1.get_temperature(), cascade2.get_temperature());
+			                 motor_doble_reversa_derecho.get_temperature(),
+			                 motor_doble_reversa_izquierdo.get_temperature());
+			pros::lcd::print(7, "Toogle: %s", toogle_activado ? "ACTIVADO" : "DESACTIVADO");
 		}
 
 		pros::delay(20);	//50 Hz
