@@ -4,7 +4,7 @@
 
 //Drive: 4 motores verdes (2 por lado, en MotorGroup)
 //Doble reversa (DR4B): 2 motores rojos, engrane 36 -> 84
-//Garra: 1 motor verde
+//Garra: 1 motor rojo
 //Toogle: 1 motor verde
 
 //Drive
@@ -27,8 +27,8 @@ const int Velocidad_bajar_doble_reversa = 60;
 
 //Alturas de cada nivel (counts del motor)
 //Nivel:                                    0    1    2    3
-const int alturas_doble_reversa_teleop[]    = {0, 1310, 2010, 2700};	//teleop
-const int alturas_doble_reversa_autonomo[]  = {0, 640, 1005, 1350};		//autónomo (la mitad)
+const int alturas_bases_negras[] = {0, 1310, 2010, 2700};	//teleop: bases negras
+const int alturas_goals_chicos[] = {0, 640, 1005, 1350};	//autónomo: goals chicos azul/rojo (casi la mitad)
 const int Nivel_maximo    = 3;
 const int Cantidad_niveles = Nivel_maximo + 1;
 
@@ -168,8 +168,8 @@ double temperatura_maxima_doble_reversa() {
 int nivel_doble_reversa_mas_cercano(double altura) {
 	int mejor_nivel = 0;
 	for (int nivel = 1; nivel < Cantidad_niveles; nivel++) {
-		if (fabs(altura - alturas_doble_reversa_teleop[nivel]) <
-		    fabs(altura - alturas_doble_reversa_teleop[mejor_nivel])) mejor_nivel = nivel;
+		if (fabs(altura - alturas_bases_negras[nivel]) <
+		    fabs(altura - alturas_bases_negras[mejor_nivel])) mejor_nivel = nivel;
 	}
 	return mejor_nivel;
 }
@@ -191,10 +191,14 @@ bool grupo_llego_a_objetivo(pros::MotorGroup& grupo, double tolerancia = 10) {
 	return true;
 }
 
+//Estado de la garra: empieza CERRADA porque las ligas la cierran
+bool garra_cerrada = true;
+
 //Abre o cierra la garra
 void garra_set(bool cerrar) {
 	if (cerrar) garra.move(GARRA_CERRAR);	//cierra con potencia
 	else        garra.move(GARRA_ABRIR);		//abre con potencia negativa suave
+	garra_cerrada = cerrar;					//recordar cómo quedó
 }
 
 //LCD
@@ -227,8 +231,8 @@ void initialize() {
 		motor->tare_position();
 	}
 
-	//Garra: verde con límite de corriente
-	garra.set_gearing(pros::E_MOTOR_GEAR_GREEN);
+	//Garra: rojo
+	garra.set_gearing(pros::E_MOTOR_GEAR_RED);
 	garra.set_encoder_units(pros::E_MOTOR_ENCODER_COUNTS);
 	garra.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
 	garra.tare_position();
@@ -309,7 +313,7 @@ void autonomous() {
 
 	//Doble reversa a un nivel, sube o baja (esperar_llegada = false para que siga el código)
 	auto mover_doble_reversa = [&](int nivel, int velocidad, bool esperar_llegada = true) {
-		mover_doble_reversa_a_altura(alturas_doble_reversa_autonomo[nivel], velocidad);	//alturas del autónomo
+		mover_doble_reversa_a_altura(alturas_goals_chicos[nivel], velocidad);	//alturas de los goals chicos
 		if (!esperar_llegada) return;
 		esperar([&] { return motor_llego_a_objetivo(motor_doble_reversa_derecho, 20) &&
 		                     motor_llego_a_objetivo(motor_doble_reversa_izquierdo, 20); },
@@ -398,7 +402,9 @@ void opcontrol() {
 	pros::Controller control_principal(pros::E_CONTROLLER_MASTER);
 	pros::Controller control_secundario(pros::E_CONTROLLER_PARTNER);
 
-	bool GARRA = garra.get_position() > 60;	//estado real de la garra
+	seguridad_toogle_activa = true;	//por si el campo cortó el autónomo antes de que terminara
+
+	bool GARRA = garra_cerrada;	//cómo quedó la garra (al prender: cerrada por las ligas)
 	float avance_actual = 0;
 	float giro_actual   = 0;
 
@@ -419,7 +425,7 @@ void opcontrol() {
 			autonomous();
 			//Al regresar, el estado de la doble reversa y la garra pudo cambiar
 			nivel_actual = nivel_doble_reversa_mas_cercano(altura_doble_reversa());
-			GARRA = garra.get_position() > 60;
+			GARRA = garra_cerrada;	//cómo dejó la garra el autónomo
 			bajando_a_nivel_cero = false;
 			nivel_pendiente_por_subir = -1;
 			doble_reversa_abajo = false;
@@ -449,7 +455,7 @@ void opcontrol() {
 				if (nivel_pendiente_por_subir >= 0) {	//aún esperando al toogle: solo ajusta el objetivo
 					nivel_pendiente_por_subir = (nivel_actual > 0) ? nivel_actual : -1;
 				} else {
-					mover_doble_reversa_a_altura(alturas_doble_reversa_teleop[nivel_actual],
+					mover_doble_reversa_a_altura(alturas_bases_negras[nivel_actual],
 					                             Velocidad_bajar_doble_reversa);
 				}
 				bajando_a_nivel_cero = (nivel_actual == 0);
@@ -459,7 +465,7 @@ void opcontrol() {
 		else if (control_secundario.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L1)) {
 			nivel_actual = 0;
 			nivel_pendiente_por_subir = -1;
-			mover_doble_reversa_a_altura(alturas_doble_reversa_teleop[0], Velocidad_bajar_doble_reversa);
+			mover_doble_reversa_a_altura(alturas_bases_negras[0], Velocidad_bajar_doble_reversa);
 			bajando_a_nivel_cero = true;
 		}
 
@@ -478,7 +484,7 @@ void opcontrol() {
 			} else if (!toogle_en_movimiento ||
 			           pros::millis() - toogle_momento_inicio >= Espera_para_subir_doble_reversa) {
 				//ya pasó 0.5 s desde que empezó a desactivar (el toogle termina solo): sube
-				mover_doble_reversa_a_altura(alturas_doble_reversa_teleop[nivel_pendiente_por_subir],
+				mover_doble_reversa_a_altura(alturas_bases_negras[nivel_pendiente_por_subir],
 				                             Velocidad_subir_doble_reversa);
 				nivel_pendiente_por_subir = -1;
 			}
