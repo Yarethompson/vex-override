@@ -592,8 +592,9 @@
       }
     },
     "upload_options": {
-      "icon": "planet",
-      "description": "GOAl izquierda para cualquier color de alianza"
+      "icon": "alien",
+      "description": "GOAl izquierda para cualquier color de alianza",
+      "slot": 2
     },
     "use_early_access": false
   }

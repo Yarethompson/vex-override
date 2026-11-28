@@ -28,7 +28,7 @@ const int Velocidad_bajar_doble_reversa = 60;
 //Alturas de cada nivel (counts del motor)
 //Nivel:                                    0    1    2    3
 const int alturas_bases_negras[] = {0, 1310, 2010, 2700};	//teleop: bases negras
-const int alturas_goals_chicos[] = {0, 640, 1005, 1350};	//autónomo: goals chicos azul/rojo (casi la mitad)
+const int alturas_goals_chicos[] = {0, 480, 1005, 1350};	//autónomo: goals chicos azul/rojo (casi la mitad)
 const int Nivel_maximo    = 3;
 const int Cantidad_niveles = Nivel_maximo + 1;
 
@@ -37,8 +37,20 @@ const double Altura_para_reducir_velocidad = 1600;	//counts
 const float  Factor_velocidad_reducida     = 0.6f;	//60 %
 
 //Garra
-const int GARRA_CERRAR = 65;	//potencia para cerrar (máx. 127)
-const int GARRA_ABRIR  = -50;	//potencia para abrir (negativa, suave). Si no abre bien, subir a -50 o -60
+//Se mueve con VELOCIDAD (RPM, lazo cerrado): no depende de la carga de la batería
+const int GARRA_VEL_CERRAR = 100;	//RPM para cerrar (rojo máx. 100)
+const int GARRA_VEL_ABRIR  = -90;	//RPM para abrir (negativo). Abre contra las ligas
+//Cuando llega al tope, baja a una potencia de SOSTENER para no calentar el motor
+const int GARRA_SOSTENER_CERRADA = 25;	//potencia (voltaje) para apretar el goal. Las ligas ayudan
+const int GARRA_SOSTENER_ABIERTA = -40;	//potencia para que las ligas no la cierren. Si se cierra sola, subir a -50
+const uint32_t Garra_tiempo_minimo = 120;	//ms antes de revisar si ya se detuvo (tiempo para arrancar)
+const uint32_t Garra_tiempo_maximo = 700;	//ms máximo moviéndose rápido (por si nunca detecta el tope)
+const double   Garra_vel_detenida  = 5;		//RPM: por debajo de esto se considera que llegó al tope
+
+volatile bool garra_en_movimiento = false;		//true mientras va rápido hacia el tope
+volatile uint32_t garra_momento_inicio = 0;
+pros::Mutex candado_garra;
+void actualizar_garra();						//(se define más abajo)
 
 //Toogle
 const int      Potencia_activar_toogle    = 127;	//potencia al ACTIVAR (máxima, 127)
@@ -125,6 +137,7 @@ void funcion_tarea_toogle(void*) {
 	while (true) {
 		apagar_toogle_al_terminar();
 		vigilar_toogle_con_doble_reversa();
+		actualizar_garra();
 		pros::delay(10);
 	}
 }
@@ -194,11 +207,29 @@ bool grupo_llego_a_objetivo(pros::MotorGroup& grupo, double tolerancia = 10) {
 //Estado de la garra: empieza CERRADA porque las ligas la cierran
 bool garra_cerrada = true;
 
-//Abre o cierra la garra
+//Abre o cierra la garra (no bloquea: la tarea de fondo detecta el tope y baja a "sostener")
 void garra_set(bool cerrar) {
-	if (cerrar) garra.move(GARRA_CERRAR);	//cierra con potencia
-	else        garra.move(GARRA_ABRIR);		//abre con potencia negativa suave
+	candado_garra.take();
 	garra_cerrada = cerrar;					//recordar cómo quedó
+	garra.move_velocity(cerrar ? GARRA_VEL_CERRAR : GARRA_VEL_ABRIR);
+	garra_momento_inicio = pros::millis();
+	garra_en_movimiento = true;
+	candado_garra.give();
+}
+
+//Tarea de fondo (cada 10 ms): cuando la garra se detiene en el tope, cambia a potencia de sostener
+void actualizar_garra() {
+	candado_garra.take();
+	if (garra_en_movimiento) {
+		uint32_t t = pros::millis() - garra_momento_inicio;
+		bool llego_al_tope = t >= Garra_tiempo_minimo &&
+		                     fabs(garra.get_actual_velocity()) < Garra_vel_detenida;
+		if (llego_al_tope || t >= Garra_tiempo_maximo) {
+			garra.move(garra_cerrada ? GARRA_SOSTENER_CERRADA : GARRA_SOSTENER_ABIERTA);
+			garra_en_movimiento = false;
+		}
+	}
+	candado_garra.give();
 }
 
 //LCD
@@ -235,6 +266,7 @@ void initialize() {
 	garra.set_gearing(pros::E_MOTOR_GEAR_RED);
 	garra.set_encoder_units(pros::E_MOTOR_ENCODER_COUNTS);
 	garra.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+	garra.set_current_limit(2500);	//límite normal del motor: toda la fuerza al moverse (ya no se calienta sosteniendo)
 	garra.tare_position();
 
 	//Toogle: verde
@@ -252,7 +284,7 @@ void competition_initialize() {}
 const double Diametro_rueda     = 4.0;			//pulgadas
 const double Relacion_engranes  = 84.0 / 60.0;	//vueltas de rueda por vuelta de motor
 												//(si sale al revés, poner 60.0 / 84.0)
-const double Ancho_entre_ruedas = 12.0;			//pulgadas: centro de rueda izq a centro de rueda der. MÍDELO
+const double Ancho_entre_ruedas = 12.2047;			//pulgadas: centro de rueda izq a centro de rueda der. MÍDELO
 
 //Ajustes (empiezan en 1.0)
 //Factor_correccion_distancia = lo que pediste / lo que avanzó de verdad
@@ -271,6 +303,11 @@ void autonomous() {
 	const uint32_t Tiempo_limite_doble_reversa  = 3000;	//ms
 
 	seguridad_toogle_activa = false;	//en autónomo tú decides cuándo activar el toogle
+
+	//Reiniciar encoders del chasis al empezar el autónomo
+	drive_izq.tare_position_all();
+	drive_der.tare_position_all();
+	pros::delay(20);	//da tiempo a que el tare se aplique
 
 	uint32_t tiempo_inicio_autonomo = pros::millis();
 
@@ -321,10 +358,12 @@ void autonomous() {
 		if (nivel == 0) soltar_doble_reversa();	//abajo: soltar
 	};
 
-	//Garra: cierra (true) o abre (false) y espera
-	auto mover_garra = [&](bool cerrar, int pausa_ms = 400) {
+	//Garra: cierra (true) o abre (false) y espera a que llegue al tope (máx. Garra_tiempo_maximo)
+	//pausa_ms = tiempo extra después de llegar (normalmente 0)
+	auto mover_garra = [&](bool cerrar, int pausa_ms = 0) {
 		garra_set(cerrar);
-		pros::delay(pausa_ms);	//tiempo para que apriete o abra (ya no hay posición objetivo que esperar)
+		esperar([&] { return !garra_en_movimiento; }, Garra_tiempo_maximo + 50);
+		if (pausa_ms > 0) pros::delay(pausa_ms);
 	};
 
 	//Toogle: activa (true) o desactiva (false)
@@ -344,11 +383,16 @@ void autonomous() {
 
 	//Secuencia (ejemplo, cámbiala por la tuya)
 	mover_garra(true);
-	avanzar_pulgadas(4, 150);
+	avanzar_pulgadas(7.6, 65);
 	mover_doble_reversa(1, Velocidad_subir_doble_reversa, false);
-	girar_grados(-74, 80);
-	avanzar_pulgadas(10.5, 100, 500);
+	girar_grados(-77, 40);
+	avanzar_pulgadas(9.1, 45, 100);
 	mover_garra(false);
+	avanzar_pulgadas(-10.25, 60);
+	girar_grados(60,100);
+	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
+	avanzar_pulgadas(15, 80);
+
 
 	//Ejemplo con toogle (descomentar):
 	// mover_toogle(true, false);		//activa sin esperar (gira 1 s en segundo plano)
@@ -550,9 +594,10 @@ void opcontrol() {
 			pros::lcd::print(4, "M7:%.0f  M8:%.0f",
 			                 motor_doble_reversa_derecho.get_position(),
 			                 motor_doble_reversa_izquierdo.get_position());
-			pros::lcd::print(5, "T M7:%.0f M8:%.0f",
+			pros::lcd::print(5, "T M7:%.0f M8:%.0f Garra:%.0f",
 			                 motor_doble_reversa_derecho.get_temperature(),
-			                 motor_doble_reversa_izquierdo.get_temperature());
+			                 motor_doble_reversa_izquierdo.get_temperature(),
+			                 garra.get_temperature());
 			pros::lcd::print(7, "Toogle: %s", toogle_activado ? "ACTIVADO" : "DESACTIVADO");
 		}
 
