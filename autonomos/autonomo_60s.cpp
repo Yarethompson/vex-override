@@ -67,8 +67,8 @@ volatile uint32_t toogle_momento_inicio = 0;	//momento en que empezó a girar
 //Seguridad con la doble reversa
 const double Altura_maxima_para_activar_toogle = 20;	//counts: si la doble reversa pasa de esta altura, el toogle se
 														//regresa a DESACTIVADO solo y no se deja ACTIVAR
-const bool Toogle_automatico_en_teleop = true;	//true  = se activa solo con la doble reversa abajo 0.5 s (COMPETENCIA)
-														//false = en teleop el toogle NO se activa solo (solo para probar autónomos)
+const bool Toogle_automatico_en_teleop = false;	//false = en teleop el toogle SOLO se mueve con R2 (y A lo cierra antes de subir). Arranca cerrado
+														//true  = se abre solo con la doble reversa abajo 0.5 s
 const uint32_t Espera_abajo_para_activar_toogle = 500;	//ms con la doble reversa abajo antes de que el toogle se active solo
 pros::Mutex candado_toogle;								//evita que dos tareas cambien el toogle al mismo tiempo
 double altura_doble_reversa();							//(se define más abajo)
@@ -521,8 +521,8 @@ float suavizar_velocidad(float velocidad_actual, float velocidad_objetivo, float
 
 //Teleop
 //Stick izq Y = avanzar | Stick der X = girar
-//A = sube nivel | B = baja nivel | L1 = hasta abajo | R1 = garra | el toogle es automático
-//(A, B, L1 y R1 son del control secundario)
+//A = sube nivel | B = baja nivel | L1 = hasta abajo | R1 = garra | R2 = toogle (abre/cierra)
+//(A, B, L1, R1 y R2 son del control secundario)
 //Toogle automático: doble reversa abajo 0.5 s, se activa solo (una vez por bajada)
 //Al subir la doble reversa (A): el toogle se desactiva (400 ms, potencia máxima)
 //Abajo + Derecha (control principal) = correr el autónomo para probarlo
