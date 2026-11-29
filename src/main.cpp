@@ -15,7 +15,7 @@ pros::MotorGroup drive_der({2, 3});		//derecha: delantero 2, trasero 3
 pros::Motor motor_doble_reversa_derecho(7);		//lado derecho
 pros::Motor motor_doble_reversa_izquierdo(8);	//lado izquierdo
 pros::Motor garra(5);
-pros::Motor motor_toogle(6);	//motor toogle (verde). Cambia el puerto si lo conectaste en otro
+pros::Motor motor_toogle({-6});	//motor toogle (verde). Cambia el puerto si lo conectaste en otro
 
 //Sentido de giro de cada motor de la doble reversa
 const int Sentido_doble_reversa_derecha   = -1;
@@ -28,7 +28,7 @@ const int Velocidad_bajar_doble_reversa = 60;
 //Alturas de cada nivel (counts del motor)
 //Nivel:                                    0    1    2    3
 const int alturas_bases_negras[] = {0, 1310, 2010, 2700};	//teleop: bases negras
-const int alturas_goals_chicos[] = {0, 480, 1005, 1350};	//autónomo: goals chicos azul/rojo (casi la mitad)
+const int alturas_goals_chicos[] = {0, 480, 1075, 1350};	//autónomo: goals chicos azul/rojo
 const int Nivel_maximo    = 3;
 const int Cantidad_niveles = Nivel_maximo + 1;
 
@@ -54,10 +54,10 @@ void actualizar_garra();						//(se define más abajo)
 
 //Toogle
 const int      Potencia_activar_toogle    = 127;	//potencia al ACTIVAR (máxima, 127)
-const uint32_t Tiempo_activar_toogle      = 1000;	//ms que gira al ACTIVAR
+const uint32_t Tiempo_activar_toogle      = 400;	//ms que gira al ACTIVAR
 const int      Potencia_desactivar_toogle = 127;	//magnitud al DESACTIVAR: el código la aplica NEGATIVA (-127)
-const uint32_t Tiempo_desactivar_toogle   = 1000;	//ms que gira al DESACTIVAR
-const uint32_t Espera_para_subir_doble_reversa = 500;	//ms desde que empieza a desactivar hasta que la doble reversa ya puede subir
+const uint32_t Tiempo_desactivar_toogle   = 400;	//ms que gira al DESACTIVAR
+const uint32_t Espera_para_subir_doble_reversa = 400;	//ms desde que empieza a desactivar hasta que la doble reversa ya puede subir
 
 bool toogle_activado = false;					//estado actual (empieza desactivado)
 volatile bool toogle_en_movimiento = false;		//true mientras está girando
@@ -67,6 +67,8 @@ volatile uint32_t toogle_momento_inicio = 0;	//momento en que empezó a girar
 //Seguridad con la doble reversa
 const double Altura_maxima_para_activar_toogle = 20;	//counts: si la doble reversa pasa de esta altura, el toogle se
 														//regresa a DESACTIVADO solo y no se deja ACTIVAR
+const bool Toogle_automatico_en_teleop = true;	//true  = se activa solo con la doble reversa abajo 0.5 s (COMPETENCIA)
+														//false = en teleop el toogle NO se activa solo (solo para probar autónomos)
 const uint32_t Espera_abajo_para_activar_toogle = 500;	//ms con la doble reversa abajo antes de que el toogle se active solo
 pros::Mutex candado_toogle;								//evita que dos tareas cambien el toogle al mismo tiempo
 double altura_doble_reversa();							//(se define más abajo)
@@ -95,7 +97,7 @@ bool cambiar_estado_toogle(bool activar) {
 	return aceptado;
 }
 
-//Apaga el motor cuando termina su tiempo (1 s)
+//Apaga el motor cuando termina su tiempo (400 ms)
 void apagar_toogle_al_terminar() {
 	if (toogle_en_movimiento && (int32_t)(pros::millis() - toogle_momento_fin) >= 0) {
 		motor_toogle.move(0);
@@ -123,7 +125,22 @@ bool regresar_toogle_de_inmediato() {
 	return se_estaba_activando;
 }
 
-//Si la doble reversa sube y el toogle está activado, lo regresa a desactivado (1 s)
+//Lleva el toogle a su posición de reposo (DESACTIVADO) empujando suave contra el tope.
+//Sirve para que siempre arranque donde el programa cree que está, aunque haya quedado fuera de lugar.
+//No bloquea: la tarea de fondo lo apaga al terminar el tiempo.
+const int      Potencia_reposo_toogle = 60;	//potencia suave hacia reposo (se aplica NEGATIVA)
+const uint32_t Tiempo_reposo_toogle   = 300;	//ms empujando hacia reposo
+void toogle_a_reposo() {
+	candado_toogle.take();
+	toogle_activado = false;
+	motor_toogle.move(-Potencia_reposo_toogle);
+	toogle_momento_inicio = pros::millis();
+	toogle_momento_fin = toogle_momento_inicio + Tiempo_reposo_toogle;
+	toogle_en_movimiento = true;
+	candado_toogle.give();
+}
+
+//Si la doble reversa sube y el toogle está activado, lo regresa a desactivado (400 ms)
 //Si todavía está girando, espera a que termine y luego lo regresa
 void vigilar_toogle_con_doble_reversa() {
 	if (seguridad_toogle_activa && toogle_activado && !toogle_en_movimiento &&
@@ -240,7 +257,7 @@ void on_center_button() {
 	else            pros::lcd::clear_line(2);
 }
 
-//Initialize: configura y pone en 0 al encender (doble reversa abajo, garra abierta)
+//Initialize: configura y pone en 0 al encender (doble reversa abajo, garra cerrada por las ligas)
 void initialize() {
 	pros::lcd::initialize();
 	pros::lcd::set_text(1, "Hello ZERO-OHMS!");
@@ -299,10 +316,14 @@ const double Counts_por_grado   = (M_PI * Ancho_entre_ruedas / 360.0) * Counts_p
 //Autónomo
 void autonomous() {
 	//Tiempos máximos de espera (por si el robot se atora)
-	const uint32_t Tiempo_limite_drive          = 4000;	//ms
+	const uint32_t Tiempo_limite_drive          = 2000;	//ms
 	const uint32_t Tiempo_limite_doble_reversa  = 3000;	//ms
 
 	seguridad_toogle_activa = false;	//en autónomo tú decides cuándo activar el toogle
+
+	//El autónomo empieza con el toogle DESACTIVADO: lo manda a su lugar de reposo
+	//(empujón suave de 300 ms en segundo plano, mientras el robot hace sus primeros movimientos)
+	toogle_a_reposo();
 
 	//Reiniciar encoders del chasis al empezar el autónomo
 	drive_izq.tare_position_all();
@@ -324,9 +345,12 @@ void autonomous() {
 	auto mover_lados = [&](double counts_izquierda, double counts_derecha, int velocidad, int pausa_ms = 50) {
 		drive_izq.move_relative(counts_izquierda, velocidad);
 		drive_der.move_relative(counts_derecha, velocidad);
+		double counts_maximos = fmax(fabs(counts_izquierda), fabs(counts_derecha));
+		uint32_t tiempo_limite = (uint32_t)(counts_maximos / (velocidad * 15.0) * 1000.0) + 500;
+		if (tiempo_limite > Tiempo_limite_drive) tiempo_limite = Tiempo_limite_drive;
 		esperar([&] { return grupo_llego_a_objetivo(drive_izq) &&
 		                     grupo_llego_a_objetivo(drive_der); },
-		        Tiempo_limite_drive);
+		        tiempo_limite);
 		pros::delay(pausa_ms);	//que se asiente
 	};
 
@@ -368,11 +392,16 @@ void autonomous() {
 
 	//Toogle: activa (true) o desactiva (false)
 	//Primero espera a que termine el giro anterior (si lo hay).
-	//esperar_termino = true  -> espera 1 s de este giro
+	//esperar_termino = true  -> espera los 400 ms de este giro
 	//esperar_termino = false -> el código sigue mientras el motor gira en segundo plano
 	auto mover_toogle = [&](bool activar, bool esperar_termino = true) {
 		esperar([&] { return !toogle_en_movimiento; }, Tiempo_activar_toogle + 500);
-		if (!cambiar_estado_toogle(activar)) return;	//bloqueado (doble reversa arriba) o ya estaba así: no espera
+		//Para ACTIVAR, primero espera a que la doble reversa llegue abajo de verdad
+		//(si no, el toogle gira sus 400 ms chocando con la doble reversa y no entra)
+		if (activar) {
+			esperar([&] { return altura_doble_reversa() < Altura_maxima_para_activar_toogle; }, 1500);
+		}
+		if (!cambiar_estado_toogle(activar)) return;	//ya estaba así: no espera
 		if (!esperar_termino) return;
 		esperar([&] { return !toogle_en_movimiento; }, Tiempo_activar_toogle + 500);
 	};
@@ -381,31 +410,35 @@ void autonomous() {
 	(void)avanzar; (void)girar; (void)avanzar_pulgadas; (void)girar_grados;
 	(void)mover_doble_reversa; (void)mover_garra; (void)mover_toogle;
 
-	//Secuencia (ejemplo, cámbiala por la tuya)
+	//Secuencia GOAL IZQUIERDO
 	mover_garra(true);
 	avanzar_pulgadas(7.6, 65);
 	mover_doble_reversa(1, Velocidad_subir_doble_reversa, false);
 	girar_grados(-77, 40);
-	avanzar_pulgadas(9.1, 45, 100);
+	avanzar_pulgadas(9.15, 45, 100);
 	mover_garra(false);
 	avanzar_pulgadas(-10.25, 60);
 	girar_grados(60,100);
 	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
 	avanzar_pulgadas(15, 80);
-
-
-	//Ejemplo con toogle (descomentar):
-	// mover_toogle(true, false);		//activa sin esperar (gira 1 s en segundo plano)
-	// avanzar_pulgadas(-10, 120);		//mientras retrocede
-	// mover_toogle(false);				//espera lo que falte y desactiva
-
-	//Otros ejemplos con doble reversa y garra (descomentar)
-	// mover_garra(true);												//cierra
-	// mover_doble_reversa(2, Velocidad_subir_doble_reversa, false);	//sube sin esperar
-	// avanzar_pulgadas(10, 120);										//mientras avanza
-	// mover_garra(false);												//abre
-	// mover_doble_reversa(0, Velocidad_bajar_doble_reversa);			//baja
-
+	girar_grados(-39,55);
+	avanzar_pulgadas(13.1,75);
+	mover_garra(true);
+	mover_doble_reversa(2, Velocidad_subir_doble_reversa);
+	avanzar_pulgadas(-13.5,75);
+	girar_grados(-69,75);
+	avanzar_pulgadas(7.5,60);
+	mover_garra(false);
+	avanzar_pulgadas(-10.5,80);
+	girar_grados(123,75);
+	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
+	mover_toogle(true, true);
+	avanzar_pulgadas(-23,80);
+	avanzar_pulgadas(10,80);
+	avanzar_pulgadas(-10,80);
+	avanzar_pulgadas(10,80);
+	mover_toogle(false);
+	//Terminado 15s
 	//Tiempo que tardó (debe ser menor a 60000 ms en Skills)
 	pros::lcd::print(6, "Auto: %lu ms", (unsigned long)(pros::millis() - tiempo_inicio_autonomo));
 
@@ -440,13 +473,14 @@ float suavizar_velocidad(float velocidad_actual, float velocidad_objetivo, float
 //A = sube nivel | B = baja nivel | L1 = hasta abajo | R1 = garra | el toogle es automático
 //(A, B, L1 y R1 son del control secundario)
 //Toogle automático: doble reversa abajo 0.5 s -> se activa solo (una vez por bajada)
-//Al subir la doble reversa (A): el toogle se desactiva (1 s, potencia máxima) y la doble reversa sube a los 0.5 s
+//Al subir la doble reversa (A): el toogle se desactiva (400 ms, potencia máxima) y la doble reversa sube a los 400 ms
 //Abajo + Derecha (control principal) = correr el autónomo para probarlo
 void opcontrol() {
 	pros::Controller control_principal(pros::E_CONTROLLER_MASTER);
 	pros::Controller control_secundario(pros::E_CONTROLLER_PARTNER);
 
 	seguridad_toogle_activa = true;	//por si el campo cortó el autónomo antes de que terminara
+	toogle_a_reposo();				//por si el toogle quedó activado o fuera de lugar
 
 	bool GARRA = garra_cerrada;	//cómo quedó la garra (al prender: cerrada por las ligas)
 	float avance_actual = 0;
@@ -482,6 +516,14 @@ void opcontrol() {
 		if (control_secundario.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
 			GARRA = !GARRA;
 			garra_set(GARRA);
+		}
+
+		//Toogle (R2)
+		if (control_secundario.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R2)) {
+			if (!toogle_en_movimiento){
+			cambiar_estado_toogle(!toogle_activado);
+			toogle_activado_automaticamente = true;
+			}
 		}
 
 		//A: sube un nivel
@@ -524,10 +566,10 @@ void opcontrol() {
 			if (toogle_activado && toogle_en_movimiento) {
 				regresar_toogle_de_inmediato();	//se estaba activando: corta y lo regresa de inmediato
 			} else if (toogle_activado) {
-				cambiar_estado_toogle(false);	//empieza a desactivar (potencia máxima, 1 s, en segundo plano)
+				cambiar_estado_toogle(false);	//empieza a desactivar (potencia máxima, 400 ms, en segundo plano)
 			} else if (!toogle_en_movimiento ||
 			           pros::millis() - toogle_momento_inicio >= Espera_para_subir_doble_reversa) {
-				//ya pasó 0.5 s desde que empezó a desactivar (el toogle termina solo): sube
+				//ya pasaron 400 ms desde que empezó a desactivar (el toogle termina solo): sube
 				mover_doble_reversa_a_altura(alturas_bases_negras[nivel_pendiente_por_subir],
 				                             Velocidad_subir_doble_reversa);
 				nivel_pendiente_por_subir = -1;
@@ -537,7 +579,7 @@ void opcontrol() {
 		//Toogle automático: doble reversa abajo 0.5 s -> se activa (una sola vez por bajada)
 		bool doble_reversa_esta_abajo_ahora = (altura_doble_reversa() < Altura_maxima_para_activar_toogle) &&
 		                                      (nivel_actual == 0) && (nivel_pendiente_por_subir < 0);
-		if (doble_reversa_esta_abajo_ahora) {
+		if (Toogle_automatico_en_teleop && doble_reversa_esta_abajo_ahora) {
 			if (!doble_reversa_abajo) {
 				doble_reversa_abajo = true;
 				momento_llegada_abajo = pros::millis();
@@ -598,7 +640,8 @@ void opcontrol() {
 			                 motor_doble_reversa_derecho.get_temperature(),
 			                 motor_doble_reversa_izquierdo.get_temperature(),
 			                 garra.get_temperature());
-			pros::lcd::print(7, "Toogle: %s", toogle_activado ? "ACTIVADO" : "DESACTIVADO");
+			pros::lcd::print(7, "Toogle: %s  enc:%.0f", toogle_activado ? "ACTIVADO" : "DESACTIVADO",
+			                 motor_toogle.get_position());
 		}
 
 		pros::delay(20);	//50 Hz
