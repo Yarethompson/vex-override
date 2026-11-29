@@ -15,7 +15,7 @@ pros::MotorGroup drive_der({2, 3});		//derecha: delantero 2, trasero 3
 pros::Motor motor_doble_reversa_derecho(7);		//lado derecho
 pros::Motor motor_doble_reversa_izquierdo(8);	//lado izquierdo
 pros::Motor garra(5);
-pros::Motor motor_toogle({-6});
+pros::Motor motor_toogle({-6});	//motor toogle (verde). Cambia el puerto si lo conectaste en otro
 
 //Sentido de giro de cada motor de la doble reversa
 const int Sentido_doble_reversa_derecha   = -1;

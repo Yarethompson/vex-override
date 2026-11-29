@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "Goal_Izquierdo",
+    "project_name": "Izquierdo",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -593,7 +593,7 @@
     },
     "upload_options": {
       "description": "Goal_Izquierdo cualquier color",
-      "icon": "pizza",
+      "icon": "power",
       "slot": 2
     },
     "use_early_access": false
