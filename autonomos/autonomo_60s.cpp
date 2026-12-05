@@ -198,8 +198,8 @@ double temperatura_maxima_doble_reversa() {
 int nivel_doble_reversa_mas_cercano(double altura) {
 	int mejor_nivel = 0;
 	for (int nivel = 1; nivel < Cantidad_niveles; nivel++) {
-		if (fabs(altura - alturas_bases_negras[nivel]) <
-		    fabs(altura - alturas_bases_negras[mejor_nivel])) mejor_nivel = nivel;
+		if (fabs(altura - alturas_goals_chicos[nivel]) <
+		    fabs(altura - alturas_goals_chicos[mejor_nivel])) mejor_nivel = nivel;
 	}
 	return mejor_nivel;
 }
@@ -375,7 +375,7 @@ void autonomous() {
 
 	//Doble reversa a un nivel, sube o baja (esperar_llegada = false para que siga el código)
 	auto mover_doble_reversa = [&](int nivel, int velocidad, bool esperar_llegada = true) {
-		mover_doble_reversa_a_altura(alturas_bases_negras[nivel], velocidad);
+		mover_doble_reversa_a_altura(alturas_goals_chicos[nivel], velocidad);
 		if (!esperar_llegada) return;
 		esperar([&] { return motor_llego_a_objetivo(motor_doble_reversa_derecho, 20) &&
 		                     motor_llego_a_objetivo(motor_doble_reversa_izquierdo, 20); },
@@ -421,7 +421,7 @@ void autonomous() {
 
 	//BLOQUE 1: GOAL DERECHO 
 	mover_garra(true);
-	avanzar_pulgadas(7.65, 65);
+	avanzar_pulgadas(7.8, 65);
 	mover_doble_reversa(1, Velocidad_subir_doble_reversa, false);
 	girar_grados(74, 40);
 	avanzar_pulgadas(9.1, 47, 100);
@@ -430,14 +430,14 @@ void autonomous() {
 	girar_grados(-60,100);
 	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
 	avanzar_pulgadas(15, 80);
-	girar_grados(29, 100);
+	girar_grados(35, 100);
 	avanzar_pulgadas(13.5, 65);
 	mover_garra(true);
 	mover_doble_reversa(2, Velocidad_subir_doble_reversa, true);
 	avanzar_pulgadas(-12.55, 70);
 	girar_grados(-28, 100);
 	avanzar_pulgadas(-15, 80);
-	girar_grados(51.5,100);
+	girar_grados(58,100);
 	avanzar_pulgadas(8.5, 60);
 	mover_garra(false);
 	avanzar_pulgadas(-9,100);
@@ -452,44 +452,15 @@ void autonomous() {
 	unsigned long t1 = tiempo_ms();
 
 	//BLOQUE 2: TRASLADO al punto de inicio del IZQUIERDO
-	girar_grados(0, 80);		//AJUSTAR
-	avanzar_pulgadas(0, 90);	//AJUSTAR
+	girar_grados(2, 80);		//AJUSTAR
+	avanzar_pulgadas(49, 90);	//AJUSTAR
 	girar_grados(0, 80);		//AJUSTAR
 	//pegar_a_pared(-60, 600);	//AJUSTAR
     unsigned long t2 = tiempo_ms();
 
-	// BLOQUE 3: GOAL IZQUIERDO
-	mover_garra(true);
-	avanzar_pulgadas(7.6, 65);
-	mover_doble_reversa(1, Velocidad_subir_doble_reversa, false);
-	girar_grados(-77, 40);
-	avanzar_pulgadas(9.15, 45, 100);
-	mover_garra(false);
-	avanzar_pulgadas(-10.25, 60);
-	girar_grados(60,100);
-	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
-	avanzar_pulgadas(15, 80);
-	girar_grados(-39,55);
-	avanzar_pulgadas(13.1,75);
-	mover_garra(true);
-	mover_doble_reversa(2, Velocidad_subir_doble_reversa);
-	avanzar_pulgadas(-13.5,75);
-	girar_grados(-69,75);
-	avanzar_pulgadas(7.5,60);
-	mover_garra(false);
-	avanzar_pulgadas(-10.5,80);
-	girar_grados(123,75);
-	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
-	mover_toogle(true, true);
-	avanzar_pulgadas(-23,80);
-	avanzar_pulgadas(10,80);
-	avanzar_pulgadas(-10,80);
-	avanzar_pulgadas(10,80);
-	mover_toogle(false);
-	unsigned long t3 = tiempo_ms();
-
+	
 	//Tiempos por bloque (ms desde que empezó): ver en el Brain
-	pros::lcd::print(0, "B1:%lu B2:%lu B3:%lu", t1, t2, t3);
+	pros::lcd::print(0, "B1:%lu B2:%lu ", t1, t2);
 	//Tiempo que tardó (debe ser menor a 60000 ms en Skills)
 	pros::lcd::print(6, "Auto: %lu ms", (unsigned long)(pros::millis() - tiempo_inicio_autonomo));
 

@@ -17,7 +17,7 @@ call :subir autonomos\goal_derecho.cpp   1 Derecho   alien || goto error
 call :subir autonomos\goal_izquierdo.cpp 2 Izquierdo pizza || goto error
 call :subir autonomos\autonomo_60s.cpp   3 Skills60  power || goto error
 
-copy /Y autonomos\goal_izquierdo.cpp src\main.cpp >nul
+type autonomos\goal_izquierdo.cpp > src\main.cpp
 echo.
 echo LISTO: Derecho (slot 1), Izquierdo (slot 2), Skills60 (slot 3)
 echo src\main.cpp quedo con el Izquierdo.
@@ -27,7 +27,8 @@ exit /b 0
 :subir
 echo.
 echo Subiendo %3 al slot %2
-copy /Y %1 src\main.cpp >nul || exit /b 1
+type %1 > src\main.cpp || exit /b 1
+call "%PROS%" make clean >nul
 call "%PROS%" make || exit /b 1
 call "%PROS%" upload --slot %2 --name "%3" --icon %4 || exit /b 1
 exit /b 0
@@ -35,6 +36,6 @@ exit /b 0
 :error
 echo.
 echo ERROR: revisa el mensaje de arriba.
-copy /Y autonomos\goal_izquierdo.cpp src\main.cpp >nul
+type autonomos\goal_izquierdo.cpp > src\main.cpp
 pause
 exit /b 1

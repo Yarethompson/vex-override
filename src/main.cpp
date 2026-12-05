@@ -28,7 +28,7 @@ const int Velocidad_bajar_doble_reversa = 60;
 //Alturas de cada nivel (counts del motor)
 //Nivel:                                    0    1    2    3
 const int alturas_bases_negras[] = {0, 1310, 2010, 2700};	//teleop: bases negras
-const int alturas_goals_chicos[] = {0, 480, 1075, 1350};	//autónomo: goals chicos azul/rojo
+const int alturas_goals_chicos[] = {0, 480, 1225, 1350};	//autónomo: goals chicos azul/rojo
 const int Nivel_maximo    = 3;
 const int Cantidad_niveles = Nivel_maximo + 1;
 
@@ -412,32 +412,19 @@ void autonomous() {
 
 	//Secuencia GOAL IZQUIERDO
 	mover_garra(true);
-	avanzar_pulgadas(7.6, 65);
+	avanzar_pulgadas(8, 65); // lo primero que avanza 
 	mover_doble_reversa(1, Velocidad_subir_doble_reversa, false);
 	girar_grados(-77, 40);
-	avanzar_pulgadas(9.15, 45, 100);
+	avanzar_pulgadas(9.15, 47, 100);
 	mover_garra(false);
 	avanzar_pulgadas(-10.25, 60);
 	girar_grados(60,100);
 	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
 	avanzar_pulgadas(15, 80);
-	girar_grados(-39,55);
-	avanzar_pulgadas(13.1,75);
-	mover_garra(true);
-	mover_doble_reversa(2, Velocidad_subir_doble_reversa);
-	avanzar_pulgadas(-13.5,75);
-	girar_grados(-69,75);
-	avanzar_pulgadas(7.5,60);
-	mover_garra(false);
-	avanzar_pulgadas(-10.5,80);
-	girar_grados(123,75);
-	mover_doble_reversa(0, Velocidad_bajar_doble_reversa);
-	mover_toogle(true, true);
-	avanzar_pulgadas(-23,80);
-	avanzar_pulgadas(10,80);
-	avanzar_pulgadas(-10,80);
-	avanzar_pulgadas(10,80);
-	mover_toogle(false);
+	girar_grados(-38,100);
+	
+
+	
 	//Terminado 15s
 	//Tiempo que tardó (debe ser menor a 60000 ms en Skills)
 	pros::lcd::print(6, "Auto: %lu ms", (unsigned long)(pros::millis() - tiempo_inicio_autonomo));

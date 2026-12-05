@@ -28,7 +28,7 @@ const int Velocidad_bajar_doble_reversa = 60;
 //Alturas de cada nivel (counts del motor)
 //Nivel:                                    0    1    2    3
 const int alturas_bases_negras[] = {0, 1310, 2010, 2700};	//teleop: bases negras
-const int alturas_goals_chicos[] = {0, 480, 1075, 1350};	//autónomo: goals chicos azul/rojo
+const int alturas_goals_chicos[] = {0, 480, 1105, 1350};	//autónomo: goals chicos azul/rojo
 const int Nivel_maximo    = 3;
 const int Cantidad_niveles = Nivel_maximo + 1;
 
@@ -431,10 +431,10 @@ void autonomous() {
 	mover_doble_reversa(0, Velocidad_bajar_doble_reversa,true);
 	girar_grados(-55, 130);
 	mover_toogle(true, true);
-	avanzar_pulgadas(-4,100);
-	avanzar_pulgadas(4,100);
-	avanzar_pulgadas(-4,100);
-	avanzar_pulgadas(4,100);
+	avanzar_pulgadas(-5,160);
+	avanzar_pulgadas(5,160);
+	avanzar_pulgadas(-5,160);
+	avanzar_pulgadas(5,160);
 	mover_toogle(false);
 	
     //TERMINADO 15s
